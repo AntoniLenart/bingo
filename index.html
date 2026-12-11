@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BINGO</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎯</text></svg>">
+<style>
+  :root {
+    --bg: #fcf8f1;
+    --ink: #22252b;
+    --line: #2b2e33;
+    --c1: #fdf1cf; /* żółty */
+    --c2: #e6f1fb; /* niebieski */
+    --c3: #d7f0e3; /* miętowy */
+    --c4: #fcdccd; /* brzoskwiniowy */
+    --c5: #fdf6ec; /* kremowy */
+    --hit: #2b2e33;
+    --win: #f4b740;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    min-height: 100vh;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: "Nunito", ui-rounded, "SF Pro Rounded", system-ui, -apple-system, "Segoe UI", sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 24px 16px 40px;
+  }
+  h1 {
+    font-size: clamp(48px, 12vw, 96px);
+    font-weight: 900;
+    letter-spacing: 0.02em;
+    margin: 8px 0 20px;
+    line-height: 1;
+    transition: transform .3s;
+  }
+  h1.win { animation: pop .6s ease; color: #e0892b; }
+  @keyframes pop { 0%{transform:scale(1)} 40%{transform:scale(1.15) rotate(-3deg)} 100%{transform:scale(1)} }
+
+  .board {
+    width: min(92vw, 620px);
+    aspect-ratio: 1;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    border: 3px solid var(--line);
+    background: var(--line);
+    gap: 3px;
+    user-select: none;
+  }
+  .cell {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 6px;
+    font-weight: 700;
+    font-size: clamp(11px, 3.4vw, 22px);
+    line-height: 1.2;
+    cursor: pointer;
+    border: 0;
+    color: var(--ink);
+    font-family: inherit;
+    overflow-wrap: anywhere;
+    hyphens: auto;
+    transition: filter .15s, transform .1s;
+  }
+  .cell:hover { filter: brightness(.96); }
+  .cell:active { transform: scale(.97); }
+  .cell:focus-visible { outline: 3px solid #4a7dff; outline-offset: -5px; z-index: 1; }
+  .cell span { position: relative; z-index: 1; }
+  .cell.long { font-size: clamp(10px, 2.7vw, 17px); }
+
+  /* odznaczenie: kółko jak flamastrem */
+  .cell::after {
+    content: "";
+    position: absolute;
+    inset: 10%;
+    border-radius: 50%;
+    border: 4px solid #d9472b;
+    opacity: 0;
+    transform: scale(.6) rotate(-8deg);
+    transition: opacity .18s, transform .18s;
+    pointer-events: none;
+  }
+  .cell.on::after { opacity: .85; transform: scale(1) rotate(-8deg); }
+  .cell.on span { opacity: .75; }
+  .cell.line { box-shadow: inset 0 0 0 5px var(--win); }
+
+  .bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    justify-content: center;
+    margin-top: 22px;
+  }
+  button.btn {
+    font: inherit;
+    font-weight: 800;
+    font-size: 16px;
+    padding: 12px 20px;
+    border-radius: 999px;
+    border: 3px solid var(--line);
+    background: #fff;
+    color: var(--ink);
+    cursor: pointer;
+    box-shadow: 0 4px 0 var(--line);
+    transition: transform .08s, box-shadow .08s;
+  }
+  button.btn:active { transform: translateY(3px); box-shadow: 0 1px 0 var(--line); }
+  button.btn.primary { background: var(--c4); }
+  .status {
+    margin-top: 16px;
+    font-weight: 700;
+    min-height: 1.4em;
+    text-align: center;
+  }
+  .hint { margin-top: 6px; font-size: 13px; opacity: .6; text-align: center; max-width: 520px; }
+  .toast {
+    position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%) translateY(20px);
+    background: var(--ink); color: #fff; padding: 10px 16px; border-radius: 10px;
+    font-weight: 700; opacity: 0; transition: .25s; pointer-events: none;
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  canvas#confetti { position: fixed; inset: 0; pointer-events: none; z-index: 10; }
+</style>
+</head>
+<body>
+  <h1 id="title">BINGO</h1>
+
+  <div class="board" id="board" role="grid" aria-label="Plansza bingo"></div>
+
+  <div class="status" id="status"></div>
+
+  <div class="bar">
+    <button class="btn primary" id="shuffle">🎲 Losuj nowy układ</button>
+    <button class="btn" id="clear">↺ Wyczyść zaznaczenia</button>
+    <button class="btn" id="share">🔗 Kopiuj link do układu</button>
+  </div>
+  <p class="hint">Kliknij pole, żeby je odznaczyć. Układ i zaznaczenia zapisują się w przeglądarce.</p>
+
+  <div class="toast" id="toast"></div>
+  <canvas id="confetti"></canvas>
+
+<script>
+const ITEMS = [
+  "ekspres do kawy",
+  "banki",
+  "samolot / lotnisko",
+  "Elon Musk",
+  "Airbnb / hotel / landlord",
+  "historia z pewnego korpo",
+  "brzydkie słowo",
+  "inne kierunki niż IT to gry i zabawy",
+  "historia ze stażystą",
+  "podatki / ZUS",
+  "urzędy",
+  "rynek juniora umarł",
+  "ludzie są głupi",
+  "AI",
+  "przeczytanie slajdu 1:1",
+  "Warszawa",
+];
+const COLORS = ["var(--c1)", "var(--c2)", "var(--c3)", "var(--c4)", "var(--c5)"];
+const N = 4;
+const KEY = "bingo-state-v1";
+
+const LINES = [];
+for (let i = 0; i < N; i++) {
+  LINES.push([...Array(N)].map((_, j) => i * N + j));     // wiersze
+  LINES.push([...Array(N)].map((_, j) => j * N + i));     // kolumny
+}
+LINES.push([...Array(N)].map((_, j) => j * N + j));       // przekątna
+LINES.push([...Array(N)].map((_, j) => j * N + (N - 1 - j)));
+
+const $ = id => document.getElementById(id);
+let state = { order: [], colors: [], marked: [] };
+let lastLineCount = 0;
+
+function shuffled(arr) {
+  const a = arr.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+function randomColors() {
+  // losowe pastelowe kolory, bez dwóch identycznych obok siebie
+  const c = [];
+  for (let i = 0; i < N * N; i++) {
+    const banned = new Set();
+    if (i % N) banned.add(c[i - 1]);
+    if (i >= N) banned.add(c[i - N]);
+    const opts = COLORS.map((_, k) => k).filter(k => !banned.has(k));
+    c.push(opts[Math.floor(Math.random() * opts.length)]);
+  }
+  return c;
+}
+
+function newLayout() {
+  state = {
+    order: shuffled(ITEMS.map((_, i) => i)),
+    colors: randomColors(),
+    marked: Array(N * N).fill(false),
+  };
+  lastLineCount = 0;
+  save(); render(); syncHash();
+}
+
+function encodeLayout() {
+  return state.order.map(i => i.toString(16)).join("") + "-" + state.colors.join("");
+}
+function decodeLayout(str) {
+  const m = /^([0-9a-f]{16})-([0-4]{16})$/i.exec(str || "");
+  if (!m) return null;
+  const order = [...m[1]].map(ch => parseInt(ch, 16));
+  if (new Set(order).size !== 16) return null;
+  return { order, colors: [...m[2]].map(Number) };
+}
+function syncHash() {
+  history.replaceState(null, "", "#" + encodeLayout());
+}
+
+function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} }
+function load() {
+  const fromHash = decodeLayout(location.hash.slice(1));
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
+  if (fromHash) {
+    const same = saved && saved.order && saved.order.join() === fromHash.order.join();
+    state = { ...fromHash, marked: same ? saved.marked : Array(16).fill(false) };
+    return true;
+  }
+  if (saved && Array.isArray(saved.order) && saved.order.length === 16) { state = saved; return true; }
+  return false;
+}
+
+function completedLines() {
+  return LINES.filter(l => l.every(i => state.marked[i]));
+}
+
+function render() {
+  const board = $("board");
+  board.innerHTML = "";
+  const lines = completedLines();
+  const inLine = new Set(lines.flat());
+  state.order.forEach((itemIdx, pos) => {
+    const text = ITEMS[itemIdx];
+    const b = document.createElement("button");
+    b.className = "cell" + (text.length > 22 ? " long" : "") +
+      (state.marked[pos] ? " on" : "") + (inLine.has(pos) ? " line" : "");
+    b.style.background = COLORS[state.colors[pos]];
+    b.setAttribute("role", "gridcell");
+    b.setAttribute("aria-pressed", state.marked[pos]);
+    b.innerHTML = "<span></span>";
+    b.firstChild.textContent = text;
+    b.onclick = () => toggle(pos);
+    board.appendChild(b);
+  });
+
+  const count = state.marked.filter(Boolean).length;
+  const s = $("status");
+  if (count === 16) s.textContent = "🏆 BLACKOUT! Wszystkie pola odznaczone!";
+  else if (lines.length) s.textContent = `🎉 BINGO! Linie: ${lines.length} · odznaczone ${count}/16`;
+  else s.textContent = `Odznaczone: ${count}/16`;
+
+  if (lines.length > lastLineCount) celebrate();
+  lastLineCount = lines.length;
+}
+
+function toggle(pos) {
+  state.marked[pos] = !state.marked[pos];
+  save(); render();
+  $("board").children[pos].focus();
+}
+
+function toast(msg) {
+  const t = $("toast");
+  t.textContent = msg; t.classList.add("show");
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("show"), 1800);
+}
+
+function celebrate() {
+  const h = $("title");
+  h.classList.remove("win"); void h.offsetWidth; h.classList.add("win");
+  confetti();
+}
+
+function confetti() {
+  const cv = $("confetti"), ctx = cv.getContext("2d");
+  cv.width = innerWidth; cv.height = innerHeight;
+  const cols = ["#f4b740", "#d9472b", "#6cc5a0", "#7aa7e0", "#f59ab0", "#2b2e33"];
+  const parts = [...Array(160)].map(() => ({
+    x: Math.random() * cv.width, y: -20 - Math.random() * cv.height * .5,
+    vx: (Math.random() - .5) * 4, vy: 2 + Math.random() * 4,
+    r: 4 + Math.random() * 6, a: Math.random() * 6.28, va: (Math.random() - .5) * .3,
+    c: cols[Math.floor(Math.random() * cols.length)],
+  }));
+  const end = performance.now() + 2600;
+  (function frame(t) {
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    parts.forEach(p => {
+      p.x += p.vx; p.y += p.vy; p.vy += .05; p.a += p.va;
+      ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.a);
+      ctx.fillStyle = p.c; ctx.fillRect(-p.r / 2, -p.r / 4, p.r, p.r / 2); ctx.restore();
+    });
+    if (t < end) requestAnimationFrame(frame); else ctx.clearRect(0, 0, cv.width, cv.height);
+  })(performance.now());
+}
+
+$("shuffle").onclick = () => {
+  if (state.marked.some(Boolean) && !confirm("Wylosować nowy układ? Zaznaczenia zostaną wyczyszczone.")) return;
+  newLayout(); toast("Nowy układ wylosowany 🎲");
+};
+$("clear").onclick = () => {
+  state.marked = Array(16).fill(false); lastLineCount = 0; save(); render();
+};
+$("share").onclick = async () => {
+  syncHash();
+  try { await navigator.clipboard.writeText(location.href); toast("Link skopiowany 🔗"); }
+  catch (e) { prompt("Skopiuj link:", location.href); }
+};
+addEventListener("hashchange", () => {
+  if (decodeLayout(location.hash.slice(1))) { load(); lastLineCount = completedLines().length; save(); render(); }
+});
+
+if (load()) { lastLineCount = completedLines().length; save(); render(); syncHash(); }
+else newLayout();
+</script>
+</body>
+</html>
